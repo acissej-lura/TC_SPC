@@ -1,12 +1,17 @@
-package com.dftp;
+package com.dftp.Controller;
 
-import com.dftp.RawOrderRepository;
-import com.dftp.RawOrderDocument;
-import com.dftp.OrderIngestService;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+
+import com.dftp.Document.RawOrderDocument;
+import com.dftp.Service.OrderIngestService;
+
+import lombok.RequiredArgsConstructor;
 
 @RestController
 @RequestMapping("/ingest")

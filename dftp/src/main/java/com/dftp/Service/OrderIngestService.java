@@ -1,29 +1,35 @@
-package com.dftp;
-
-import com.fasterxml.uuid.Generators;
-import com.dftp.RawOrderDocument;
-import com.dftp.RawOrderRepository;
-import lombok.RequiredArgsConstructor;
-import org.bson.types.Binary;
-import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
+package com.dftp.Service;
 
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.bson.types.Binary;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import com.dftp.Document.OutboxEventDocument;
+import com.dftp.Document.RawOrderDocument;
+import com.dftp.Repository.OutboxEventRepository;
+import com.dftp.Repository.RawOrderRepository;
+
+import lombok.RequiredArgsConstructor;
+
 @Service
 @RequiredArgsConstructor
 public class OrderIngestService {
 
-    private final RawOrderRepository repository;
+    private final RawOrderRepository rawOrderRepository;
+    private final OutboxEventRepository outboxRepository;
 
+    @Transactional
     public RawOrderDocument ingestFromMq(String payload, String payloadType) {
 
         String checksum = generateChecksum(payload.getBytes());
         checkDuplicate(checksum);
 
-        RawOrderDocument doc = buildDocument(
+        RawOrderDocument doc = buildRawOrderDocument(
                 "MQ",
                 payloadType,
                 payload,
@@ -33,16 +39,21 @@ public class OrderIngestService {
                 checksum
         );
 
-        return repository.save(doc);
+        RawOrderDocument saved = rawOrderRepository.save(doc);
+
+        createOutboxEvent(saved);
+
+        return saved;
     }
 
+    @Transactional
     public RawOrderDocument ingestFile(MultipartFile file) throws Exception {
 
         byte[] fileBytes = file.getBytes();
         String checksum = generateChecksum(fileBytes);
         checkDuplicate(checksum);
 
-        RawOrderDocument doc = buildDocument(
+        RawOrderDocument doc = buildRawOrderDocument(
                 "SFTP",
                 detectFileType(file.getOriginalFilename()),
                 null,
@@ -52,10 +63,14 @@ public class OrderIngestService {
                 checksum
         );
 
-        return repository.save(doc);
+        RawOrderDocument saved = rawOrderRepository.save(doc);
+
+        createOutboxEvent(saved);
+
+        return saved;
     }
 
-    private RawOrderDocument buildDocument(
+    private RawOrderDocument buildRawOrderDocument(
             String source,
             String payloadType,
             String rawPayload,
@@ -65,11 +80,9 @@ public class OrderIngestService {
             String checksum
     ) {
 
-        String docId = UUID.randomUUID().toString();
-        String eventId = UUID.randomUUID().toString();
-
         return RawOrderDocument.builder()
-                .id(docId)
+                .id(UUID.randomUUID().toString())
+                .docId("DOC-" + UUID.randomUUID())
                 .source(source)
                 .payloadType(payloadType)
                 .rawPayload(rawPayload)
@@ -82,19 +95,25 @@ public class OrderIngestService {
                         .ingestedBy("order-ingest-ms")
                         .build()
                 )
-                .outbox(java.util.List.of(
-                        RawOrderDocument.OutboxEvent.builder()
-                                .eventId(eventId)
-                                .eventType("OrderReceivedEvent")
-                                .status("NEW")
-                                .createdAt(Instant.now())
-                                .build()
-                ))
                 .build();
     }
 
+    private void createOutboxEvent(RawOrderDocument saved) {
+
+        OutboxEventDocument evt = OutboxEventDocument.builder()
+                .eventId(UUID.randomUUID().toString())
+                .rawOrderId(saved.getId())
+                .eventType("OrderReceivedEvent")
+                .payload(saved.getRawPayload())  
+                .status("NEW")
+                .createdAt(Instant.now())
+                .build();
+
+        outboxRepository.save(evt);
+    }
+
     private void checkDuplicate(String checksum) {
-        repository.findByChecksum(checksum)
+        rawOrderRepository.findByChecksum(checksum)
                 .ifPresent(existing -> {
                     throw new RuntimeException("Duplicate file/data detected. Checksum already exists.");
                 });
@@ -121,10 +140,11 @@ public class OrderIngestService {
 
         String lower = filename.toLowerCase();
 
-        if (lower.endsWith(".csv")) return "CSV";
+        if (lower.endsWith(".csv")) return "CSV_FILE";
         if (lower.endsWith(".json")) return "JSON_FILE";
         if (lower.endsWith(".xml")) return "XML_FILE";
 
         return "FILE";
     }
 }
+

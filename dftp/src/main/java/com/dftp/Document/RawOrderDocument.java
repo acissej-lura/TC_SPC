@@ -1,13 +1,15 @@
-package com.dftp;
+package com.dftp.Document;
 
-import lombok.*;
+import java.time.Instant;
+
 import org.bson.types.Binary;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 @Data
 @Builder
@@ -18,6 +20,8 @@ public class RawOrderDocument {
 
     @Id
     private String id;
+
+    private String docId;
 
     private String source;
 
@@ -42,17 +46,4 @@ public class RawOrderDocument {
         private String ingestedBy;
     }
 
-    @Builder.Default
-    private List<OutboxEvent> outbox = new ArrayList<>();
-
-    @Data
-    @Builder
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class OutboxEvent {
-        private String eventId;
-        private String eventType;
-        private String status;
-        private Instant createdAt;
-    }
 }

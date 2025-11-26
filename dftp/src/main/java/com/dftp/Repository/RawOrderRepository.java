@@ -1,10 +1,11 @@
-package com.dftp;
+package com.dftp.Repository;
 
-import com.dftp.RawOrderDocument;
+import java.util.Optional;
+
 import org.springframework.data.mongodb.repository.MongoRepository;
 import org.springframework.stereotype.Repository;
 
-import java.util.Optional;
+import com.dftp.Document.RawOrderDocument;
 
 @Repository
 public interface RawOrderRepository extends MongoRepository<RawOrderDocument, String> {
