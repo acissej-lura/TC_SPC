@@ -1,20 +1,18 @@
 package com.dftp.Service;
 
-import java.security.MessageDigest;
-import java.time.Instant;
-import java.util.UUID;
-
+import com.dftp.Document.OutboxEventDocument;
+import com.dftp.Document.RawOrderDocument;
+import com.dftp.Repository.OutboxEventRepository;
+import com.dftp.Repository.RawOrderRepository;
+import lombok.RequiredArgsConstructor;
 import org.bson.types.Binary;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import com.dftp.Document.OutboxEventDocument;
-import com.dftp.Document.RawOrderDocument;
-import com.dftp.Repository.OutboxEventRepository;
-import com.dftp.Repository.RawOrderRepository;
-
-import lombok.RequiredArgsConstructor;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -22,16 +20,20 @@ public class OrderIngestService {
 
     private final RawOrderRepository rawOrderRepository;
     private final OutboxEventRepository outboxRepository;
+    private final SafeInboundQueue safeQueue;     // <-- Needed for draining inbound MQ messages
 
+    /**
+     * Called by the inbound poller to process MQ messages.
+     */
     @Transactional
-    public RawOrderDocument ingestFromMq(String payload, String payloadType) {
+    public void ingestFromMq(String payload) {
 
         String checksum = generateChecksum(payload.getBytes());
         checkDuplicate(checksum);
 
         RawOrderDocument doc = buildRawOrderDocument(
                 "MQ",
-                payloadType,
+                "MQ_PAYLOAD",
                 payload,
                 null,
                 null,
@@ -40,12 +42,12 @@ public class OrderIngestService {
         );
 
         RawOrderDocument saved = rawOrderRepository.save(doc);
-
         createOutboxEvent(saved);
-
-        return saved;
     }
 
+    /**
+     * Handles SFTP file upload ingestion.
+     */
     @Transactional
     public RawOrderDocument ingestFile(MultipartFile file) throws Exception {
 
@@ -64,11 +66,12 @@ public class OrderIngestService {
         );
 
         RawOrderDocument saved = rawOrderRepository.save(doc);
-
         createOutboxEvent(saved);
 
         return saved;
     }
+
+    // ---------- Core Helpers ----------
 
     private RawOrderDocument buildRawOrderDocument(
             String source,
@@ -93,8 +96,7 @@ public class OrderIngestService {
                 .ingest(RawOrderDocument.IngestMetadata.builder()
                         .receivedAt(Instant.now())
                         .ingestedBy("order-ingest-ms")
-                        .build()
-                )
+                        .build())
                 .build();
     }
 
@@ -104,8 +106,8 @@ public class OrderIngestService {
                 .eventId(UUID.randomUUID().toString())
                 .rawOrderId(saved.getId())
                 .eventType("OrderReceivedEvent")
-                .payload(saved.getRawPayload())  
-                .status("NEW")
+                .payload(saved.getRawPayload())  // clean text payload
+                .status("PENDING")
                 .createdAt(Instant.now())
                 .build();
 
@@ -123,12 +125,9 @@ public class OrderIngestService {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(bytes);
-            StringBuilder hexString = new StringBuilder();
-
-            for (byte b : hash) {
-                hexString.append(String.format("%02x", b));
-            }
-            return hexString.toString();
+            StringBuilder hex = new StringBuilder();
+            for (byte b : hash) hex.append(String.format("%02x", b));
+            return hex.toString();
 
         } catch (Exception e) {
             throw new RuntimeException("Failed to generate checksum", e);
@@ -139,12 +138,22 @@ public class OrderIngestService {
         if (filename == null) return "UNKNOWN";
 
         String lower = filename.toLowerCase();
-
         if (lower.endsWith(".csv")) return "CSV_FILE";
         if (lower.endsWith(".json")) return "JSON_FILE";
         if (lower.endsWith(".xml")) return "XML_FILE";
 
         return "FILE";
     }
-}
 
+    /**
+     * Drains SafeInboundQueue.
+     * This is called by InboundPoller on a schedule.
+     */
+    @Transactional
+    public void processInboundMessages() {
+        String msg;
+        while ((msg = safeQueue.poll()) != null) {
+            ingestFromMq(msg);
+        }
+    }
+}
